@@ -10,14 +10,15 @@ allowHostIPC: false
 allowHostNetwork: false
 allowHostPID: false
 allowHostPorts: false
-allowPrivilegeEscalation: true
-allowPrivilegedContainer: true
+allowPrivilegeEscalation: false
+allowPrivilegedContainer: false
 allowedCapabilities: null
 defaultAddCapabilities: null
 fsGroup:
   type: RunAsAny
 readOnlyRootFilesystem: false
-requiredDropCapabilities: null
+requiredDropCapabilities:
+- ALL
 runAsUser:
   type: RunAsAny
 seLinuxContext:
@@ -25,10 +26,10 @@ seLinuxContext:
 supplementalGroups:
   type: RunAsAny
 volumes:
+- hostPath
 - configMap
 - downwardAPI
 - emptyDir
-- hostPath
 - persistentVolumeClaim
 - projected
 - secret

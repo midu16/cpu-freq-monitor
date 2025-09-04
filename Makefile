@@ -205,7 +205,7 @@ deploy-openshift-full:
 	@echo "Creating configmap..."
 	oc apply -f deployments/configmap.yaml
 	@echo "Creating Security Context Constraint..."
-	oc apply -f manifests/openshift-scc.yaml
+	oc apply -f manifests/scc-cpu-freq-monitor.yaml
 	@echo "Creating OpenShift deployment..."
 	oc apply -f manifests/openshift-deployment.yaml
 	@echo "Creating service..."
@@ -213,6 +213,34 @@ deploy-openshift-full:
 	@echo "Creating route..."
 	oc apply -f manifests/openshift-route.yaml
 	@echo "OpenShift deployment completed!"
+
+# Deploy with strict Security Context Constraint
+.PHONY: deploy-openshift-strict
+deploy-openshift-strict:
+	@echo "Deploying with strict Security Context Constraint..."
+	@echo "Checking authentication..."
+	@if ! oc whoami &> /dev/null; then \
+		echo "❌ Error: Not logged in to OpenShift. Please run 'oc login' first."; \
+		exit 1; \
+	fi
+	@echo "✅ Authenticated as: $$(oc whoami)"
+	@echo "Creating namespace..."
+	oc apply -f deployments/namespace.yaml
+	@echo "Waiting for namespace to be ready..."
+	sleep 2
+	@echo "Creating service account and RBAC..."
+	oc apply -f deployments/serviceaccount.yaml
+	@echo "Creating configmap..."
+	oc apply -f deployments/configmap.yaml
+	@echo "Creating strict Security Context Constraint..."
+	oc apply -f manifests/scc-cpu-freq-monitor-strict.yaml
+	@echo "Creating OpenShift deployment..."
+	oc apply -f manifests/openshift-deployment-strict.yaml
+	@echo "Creating service..."
+	oc apply -f manifests/openshift-service.yaml
+	@echo "Creating route..."
+	oc apply -f manifests/openshift-route.yaml
+	@echo "Strict OpenShift deployment completed!"
 
 # Undeploy from OpenShift
 .PHONY: undeploy
@@ -268,6 +296,7 @@ help:
 	@echo "  deploy-k8s    - Deploy to Kubernetes (using oc)"
 	@echo "  deploy-openshift - Deploy to OpenShift (basic)"
 	@echo "  deploy-openshift-full - Deploy to OpenShift (with SCC, routes, etc.)"
+	@echo "  deploy-openshift-strict - Deploy to OpenShift (with strict SCC)"
 	@echo "  deploy-restricted - Deploy restricted version (PodSecurity compliant)"
 	@echo "  undeploy      - Undeploy from OpenShift"
 	@echo "  logs          - Show deployment logs"
