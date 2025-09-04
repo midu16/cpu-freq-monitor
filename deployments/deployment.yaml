@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: cpu-freq-monitor
-  namespace: cpu-freq-monitor
+  namespace: mon-freq
   labels:
     app.kubernetes.io/name: cpu-freq-monitor
     app.kubernetes.io/component: monitoring
@@ -19,6 +19,8 @@ spec:
         app.kubernetes.io/name: cpu-freq-monitor
         app.kubernetes.io/component: monitoring
         app.kubernetes.io/version: "1.0.0"
+      annotations:
+        openshift.io/scc: cpu-freq-monitor
     spec:
       serviceAccountName: cpu-freq-monitor
       containers:
@@ -34,10 +36,15 @@ spec:
             memory: "128Mi"
             cpu: "200m"
         securityContext:
-          privileged: true
-          runAsUser: 0
-          runAsGroup: 0
-          allowPrivilegeEscalation: true
+          privileged: false
+          allowPrivilegeEscalation: false
+          runAsNonRoot: true
+          runAsUser: 1000
+          capabilities:
+            drop:
+            - ALL
+          seccompProfile:
+            type: RuntimeDefault
         volumeMounts:
         - name: sys-devices
           mountPath: /sys/devices

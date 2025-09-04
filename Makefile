@@ -82,25 +82,151 @@ run-monitor: image
 	@echo "Running monitor container locally..."
 	podman run --rm -it --privileged $(FULL_IMAGE_NAME) ./cpu-freq-monitor
 
-# Deploy to OpenShift
+# Deploy to Kubernetes
 .PHONY: deploy
 deploy:
-	@echo "Deploying to OpenShift..."
-	oc apply -f deployments/
+	@echo "Deploying to Kubernetes..."
+	@echo "Creating namespace..."
+	kubectl apply -f deployments/namespace.yaml
+	@echo "Waiting for namespace to be ready..."
+	sleep 2
+	@echo "Creating service account and RBAC..."
+	kubectl apply -f deployments/serviceaccount.yaml
+	@echo "Creating configmap..."
+	kubectl apply -f deployments/configmap.yaml
+	@echo "Creating deployment..."
+	kubectl apply -f deployments/deployment.yaml
+	@echo "Creating daemonset..."
+	kubectl apply -f deployments/daemonset.yaml
 	@echo "Deployment completed!"
+
+# Deploy to Kubernetes with oc (for OpenShift-like environments)
+.PHONY: deploy-k8s
+deploy-k8s:
+	@echo "Deploying to Kubernetes (using oc)..."
+	@echo "Checking authentication..."
+	@if ! oc whoami &> /dev/null; then \
+		echo "❌ Error: Not logged in. Please run 'oc login' first."; \
+		exit 1; \
+	fi
+	@echo "✅ Authenticated as: $$(oc whoami)"
+	@echo "Creating namespace..."
+	oc apply -f deployments/namespace.yaml
+	@echo "Waiting for namespace to be ready..."
+	sleep 2
+	@echo "Creating service account and RBAC..."
+	oc apply -f deployments/serviceaccount.yaml
+	@echo "Creating configmap..."
+	oc apply -f deployments/configmap.yaml
+	@echo "Creating deployment..."
+	oc apply -f deployments/deployment.yaml
+	@echo "Creating daemonset..."
+	oc apply -f deployments/daemonset.yaml
+	@echo "Deployment completed!"
+
+# Deploy to OpenShift
+.PHONY: deploy-openshift
+deploy-openshift:
+	@echo "Deploying to OpenShift..."
+	@echo "Checking authentication..."
+	@if ! oc whoami &> /dev/null; then \
+		echo "❌ Error: Not logged in to OpenShift. Please run 'oc login' first."; \
+		exit 1; \
+	fi
+	@echo "✅ Authenticated as: $$(oc whoami)"
+	@echo "Creating namespace..."
+	oc apply -f deployments/namespace.yaml
+	@echo "Waiting for namespace to be ready..."
+	sleep 2
+	@echo "Creating service account and RBAC..."
+	oc apply -f deployments/serviceaccount.yaml
+	@echo "Creating configmap..."
+	oc apply -f deployments/configmap.yaml
+	@echo "Creating deployment..."
+	oc apply -f deployments/deployment.yaml
+	@echo "Creating daemonset..."
+	oc apply -f deployments/daemonset.yaml
+	@echo "Checking if SecurityContextConstraints are available..."
+	@if oc get securitycontextconstraints &> /dev/null; then \
+		echo "Creating Security Context Constraint..."; \
+		oc apply -f manifests/openshift-scc.yaml; \
+	else \
+		echo "⚠️  SecurityContextConstraints not available. Skipping SCC creation."; \
+		echo "Note: Pods may show PodSecurity warnings in restricted environments."; \
+	fi
+	@echo "Deployment completed!"
+
+# Deploy restricted version (PodSecurity compliant)
+.PHONY: deploy-restricted
+deploy-restricted:
+	@echo "Deploying restricted version (PodSecurity compliant)..."
+	@echo "Checking authentication..."
+	@if ! oc whoami &> /dev/null; then \
+		echo "❌ Error: Not logged in to OpenShift. Please run 'oc login' first."; \
+		exit 1; \
+	fi
+	@echo "✅ Authenticated as: $$(oc whoami)"
+	@echo "Creating namespace..."
+	oc apply -f deployments/namespace.yaml
+	@echo "Waiting for namespace to be ready..."
+	sleep 2
+	@echo "Creating service account and RBAC..."
+	oc apply -f deployments/serviceaccount.yaml
+	@echo "Creating configmap..."
+	oc apply -f deployments/configmap.yaml
+	@echo "Creating restricted deployment..."
+	oc apply -f deployments/deployment-restricted.yaml
+	@echo "Restricted deployment completed!"
+
+# Deploy OpenShift-specific resources
+.PHONY: deploy-openshift-full
+deploy-openshift-full:
+	@echo "Deploying OpenShift-specific resources..."
+	@echo "Checking authentication..."
+	@if ! oc whoami &> /dev/null; then \
+		echo "❌ Error: Not logged in to OpenShift. Please run 'oc login' first."; \
+		exit 1; \
+	fi
+	@echo "✅ Authenticated as: $$(oc whoami)"
+	@echo "Checking if running on OpenShift..."
+	@if ! oc get securitycontextconstraints &> /dev/null; then \
+		echo "⚠️  Warning: SecurityContextConstraints not available. This might be a Kubernetes cluster."; \
+		echo "Falling back to basic OpenShift deployment..."; \
+		$(MAKE) deploy-openshift; \
+		exit 0; \
+	fi
+	@echo "✅ Running on OpenShift cluster"
+	@echo "Creating namespace..."
+	oc apply -f deployments/namespace.yaml
+	@echo "Waiting for namespace to be ready..."
+	sleep 2
+	@echo "Creating service account and RBAC..."
+	oc apply -f deployments/serviceaccount.yaml
+	@echo "Creating configmap..."
+	oc apply -f deployments/configmap.yaml
+	@echo "Creating Security Context Constraint..."
+	oc apply -f manifests/openshift-scc.yaml
+	@echo "Creating OpenShift deployment..."
+	oc apply -f manifests/openshift-deployment.yaml
+	@echo "Creating service..."
+	oc apply -f manifests/openshift-service.yaml
+	@echo "Creating route..."
+	oc apply -f manifests/openshift-route.yaml
+	@echo "OpenShift deployment completed!"
 
 # Undeploy from OpenShift
 .PHONY: undeploy
 undeploy:
 	@echo "Undeploying from OpenShift..."
 	oc delete -f deployments/
+	oc delete namespace mon-freq
 	@echo "Undeployment completed!"
 
 # Show logs
 .PHONY: logs
 logs:
 	@echo "Showing logs..."
-	oc logs -f deployment/cpu-freq-monitor
+	oc logs -f deployment/cpu-freq-monitor -n mon-freq
 
 # Development setup
 .PHONY: dev-setup
@@ -118,6 +244,12 @@ security-scan: image
 		quay.io/redhat-appsec/security-scan:latest \
 		scan-image $(FULL_IMAGE_NAME)
 
+# Detect cluster type
+.PHONY: detect-cluster
+detect-cluster:
+	@echo "Detecting cluster type..."
+	@./scripts/detect-cluster.sh
+
 # Help
 .PHONY: help
 help:
@@ -132,9 +264,14 @@ help:
 	@echo "  push          - Build and push image to registry"
 	@echo "  run           - Run container locally"
 	@echo "  run-monitor   - Run monitor container locally"
-	@echo "  deploy        - Deploy to OpenShift"
+	@echo "  deploy        - Deploy to Kubernetes (using kubectl)"
+	@echo "  deploy-k8s    - Deploy to Kubernetes (using oc)"
+	@echo "  deploy-openshift - Deploy to OpenShift (basic)"
+	@echo "  deploy-openshift-full - Deploy to OpenShift (with SCC, routes, etc.)"
+	@echo "  deploy-restricted - Deploy restricted version (PodSecurity compliant)"
 	@echo "  undeploy      - Undeploy from OpenShift"
 	@echo "  logs          - Show deployment logs"
 	@echo "  dev-setup     - Setup development environment"
 	@echo "  security-scan - Run security scan on image"
+	@echo "  detect-cluster - Detect cluster type and recommend deployment"
 	@echo "  help          - Show this help message"

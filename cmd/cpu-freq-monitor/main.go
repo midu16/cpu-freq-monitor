@@ -2,13 +2,12 @@ package main
 
 import (
 	"fmt"
-	"io/ioutil"
 	"os"
 	"os/signal"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
+
+	"github.com/midu/cpu-freq-monitor/internal/cpufreq"
 )
 
 func main() {
@@ -17,8 +16,20 @@ func main() {
 	fmt.Println("Press Ctrl+C to exit")
 	fmt.Println()
 	
+	// Check if running in restricted mode
+	restrictedMode := os.Getenv("RESTRICTED_MODE") == "true"
+	
+	// Auto-detect restricted mode if we can't access /sys/devices
+	if !restrictedMode {
+		// Try to access a sysfs file to determine if we're in restricted mode
+		testPath := "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"
+		if _, err := os.Stat(testPath); err != nil {
+			restrictedMode = true
+		}
+	}
+	
 	// Get the number of CPUs
-	numCPUs := getNumCPUs()
+	numCPUs := cpufreq.GetNumCPUs()
 	if numCPUs == 0 {
 		fmt.Println("Error: Could not determine number of CPUs")
 		os.Exit(1)
@@ -36,7 +47,7 @@ func main() {
 			case <-done:
 				return
 			default:
-				displayCPUFrequencies(numCPUs)
+				displayCPUFrequencies(numCPUs, restrictedMode)
 				time.Sleep(1 * time.Second)
 			}
 		}
@@ -49,15 +60,28 @@ func main() {
 }
 
 // displayCPUFrequencies displays the current frequency of all CPUs
-func displayCPUFrequencies(numCPUs int) {
+func displayCPUFrequencies(numCPUs int, restrictedMode bool) {
 	// Clear screen and move cursor to top
 	fmt.Print("\033[2J\033[H")
 	fmt.Printf("Real-time CPU Frequency Monitor - %s\n", time.Now().Format("15:04:05"))
+	if restrictedMode {
+		fmt.Println("Running in restricted mode (using /proc/cpuinfo)")
+	}
 	fmt.Println("===============================")
 	
 	for i := 0; i < numCPUs; i++ {
-		freqPath := fmt.Sprintf("/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", i)
-		freq, err := readCPUFrequency(freqPath)
+		var freq int
+		var err error
+		
+		if restrictedMode {
+			// Use /proc/cpuinfo in restricted mode
+			freq, err = cpufreq.ReadCPUFrequencyFromProc(i)
+		} else {
+			// Use /sys/devices in privileged mode
+			freqPath := fmt.Sprintf("/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", i)
+			freq, err = cpufreq.ReadCPUFrequency(freqPath)
+		}
+		
 		if err != nil {
 			fmt.Printf("CPU %2d: Error reading frequency: %v\n", i, err)
 			continue
@@ -79,40 +103,4 @@ func displayCPUFrequencies(numCPUs int) {
 		
 		fmt.Printf("CPU %2d: %s%7.2f MHz%s\n", i, color, freqMHz, reset)
 	}
-}
-
-// getNumCPUs determines the number of CPUs by checking /proc/cpuinfo
-func getNumCPUs() int {
-	data, err := ioutil.ReadFile("/proc/cpuinfo")
-	if err != nil {
-		return 0
-	}
-	
-	lines := strings.Split(string(data), "\n")
-	count := 0
-	
-	for _, line := range lines {
-		if strings.HasPrefix(line, "processor") {
-			count++
-		}
-	}
-	
-	return count
-}
-
-// readCPUFrequency reads the current frequency from the specified path
-func readCPUFrequency(path string) (int, error) {
-	data, err := ioutil.ReadFile(path)
-	if err != nil {
-		return 0, err
-	}
-	
-	// Remove newline and convert to int
-	freqStr := strings.TrimSpace(string(data))
-	freq, err := strconv.Atoi(freqStr)
-	if err != nil {
-		return 0, fmt.Errorf("invalid frequency value: %s", freqStr)
-	}
-	
-	return freq, nil
 }

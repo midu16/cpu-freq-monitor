@@ -2,7 +2,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: cpu-freq-monitor-config
-  namespace: cpu-freq-monitor
+  namespace: mon-freq
   labels:
     app.kubernetes.io/name: cpu-freq-monitor
     app.kubernetes.io/component: monitoring

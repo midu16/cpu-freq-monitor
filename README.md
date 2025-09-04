@@ -99,8 +99,8 @@ cpu-freq-monitor/
 
 2. **Check deployment status**
    ```bash
-   kubectl get pods -n cpu-freq-monitor
-   kubectl logs -f deployment/cpu-freq-monitor -n cpu-freq-monitor
+   kubectl get pods -n mon-freq
+   kubectl logs -f deployment/cpu-freq-monitor -n mon-freq
    ```
 
 3. **Undeploy**
@@ -117,13 +117,13 @@ cpu-freq-monitor/
 
 2. **Check deployment status**
    ```bash
-   oc get pods -n cpu-freq-monitor
-   oc logs -f deployment/cpu-freq-monitor -n cpu-freq-monitor
+   oc get pods -n mon-freq
+   oc logs -f deployment/cpu-freq-monitor -n mon-freq
    ```
 
 3. **Access via route** (if service is exposed)
    ```bash
-   oc get route cpu-freq-monitor -n cpu-freq-monitor
+   oc get route cpu-freq-monitor -n mon-freq
    ```
 
 ## Configuration
