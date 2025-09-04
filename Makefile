@@ -204,8 +204,8 @@ deploy-openshift-full:
 	oc apply -f deployments/serviceaccount.yaml
 	@echo "Creating configmap..."
 	oc apply -f deployments/configmap.yaml
-	@echo "Creating Security Context Constraint..."
-	oc apply -f manifests/scc-cpu-freq-monitor.yaml
+	@echo "Setting up Security Context Constraint..."
+	@./scripts/setup-scc.sh
 	@echo "Creating OpenShift deployment..."
 	oc apply -f manifests/openshift-deployment.yaml
 	@echo "Creating service..."
@@ -232,8 +232,11 @@ deploy-openshift-strict:
 	oc apply -f deployments/serviceaccount.yaml
 	@echo "Creating configmap..."
 	oc apply -f deployments/configmap.yaml
-	@echo "Creating strict Security Context Constraint..."
+	@echo "Setting up strict Security Context Constraint..."
+	@echo "Creating strict SCC..."
 	oc apply -f manifests/scc-cpu-freq-monitor-strict.yaml
+	@echo "Binding service account to strict SCC..."
+	oc patch scc cpu-freq-monitor-strict --type='json' -p='[{"op": "add", "path": "/users/-", "value": "system:serviceaccount:mon-freq:cpu-freq-monitor"}]' || true
 	@echo "Creating OpenShift deployment..."
 	oc apply -f manifests/openshift-deployment-strict.yaml
 	@echo "Creating service..."
@@ -284,6 +287,18 @@ check-scc:
 	@echo "Checking SCC configuration..."
 	@./scripts/check-scc.sh
 
+# Setup SCC and service account binding
+.PHONY: setup-scc
+setup-scc:
+	@echo "Setting up SCC and service account binding..."
+	@./scripts/setup-scc.sh
+
+# Quick fix for SCC binding issue
+.PHONY: fix-scc
+fix-scc:
+	@echo "Quick fix for SCC binding..."
+	@./scripts/fix-scc-binding.sh
+
 # Help
 .PHONY: help
 help:
@@ -310,4 +325,6 @@ help:
 	@echo "  security-scan - Run security scan on image"
 	@echo "  detect-cluster - Detect cluster type and recommend deployment"
 	@echo "  check-scc     - Check SCC configuration and troubleshoot issues"
+	@echo "  setup-scc     - Setup SCC and service account binding"
+	@echo "  fix-scc       - Quick fix for SCC binding issue"
 	@echo "  help          - Show this help message"
