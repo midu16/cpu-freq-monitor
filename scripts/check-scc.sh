@@ -17,9 +17,12 @@ fi
 echo "✅ Logged in as: $(oc whoami)"
 
 # Check if namespace exists
+# Get the project root directory
+PROJECT_ROOT=$(dirname $(dirname $(realpath $0)))
+
 if ! oc get namespace mon-freq &> /dev/null; then
     echo "❌ Namespace 'mon-freq' does not exist. Creating it..."
-    oc apply -f ../deployments/namespace.yaml
+    oc apply -f $PROJECT_ROOT/deployments/namespace.yaml
     sleep 2
 fi
 

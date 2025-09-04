@@ -204,8 +204,10 @@ deploy-openshift-full:
 	oc apply -f deployments/serviceaccount.yaml
 	@echo "Creating configmap..."
 	oc apply -f deployments/configmap.yaml
-	@echo "Setting up Security Context Constraint..."
-	@./scripts/setup-scc.sh
+	@echo "Creating Security Context Constraint..."
+	oc apply -f manifests/scc-cpu-freq-monitor.yaml
+	@echo "Binding service account to SCC..."
+	oc patch scc cpu-freq-monitor --type='json' -p='[{"op": "add", "path": "/users/-", "value": "system:serviceaccount:mon-freq:cpu-freq-monitor"}]' || true
 	@echo "Creating OpenShift deployment..."
 	oc apply -f manifests/openshift-deployment.yaml
 	@echo "Creating service..."
@@ -297,7 +299,15 @@ setup-scc:
 .PHONY: fix-scc
 fix-scc:
 	@echo "Quick fix for SCC binding..."
-	@./scripts/fix-scc-binding.sh
+	@echo "Creating SCC if it doesn't exist..."
+	oc apply -f manifests/scc-cpu-freq-monitor.yaml
+	@echo "Creating service account if it doesn't exist..."
+	oc apply -f deployments/serviceaccount.yaml
+	@echo "Binding service account to SCC..."
+	oc patch scc cpu-freq-monitor --type='json' -p='[{"op": "add", "path": "/users/-", "value": "system:serviceaccount:mon-freq:cpu-freq-monitor"}]' || true
+	@echo "✅ SCC binding fixed!"
+	@echo "Verifying SCC binding..."
+	@oc get scc cpu-freq-monitor -o jsonpath='{.users[*]}' | grep -q "system:serviceaccount:mon-freq:cpu-freq-monitor" && echo "✅ Binding verified" || echo "⚠️  Binding may not be working"
 
 # Help
 .PHONY: help

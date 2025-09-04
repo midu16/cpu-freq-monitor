@@ -16,17 +16,20 @@ fi
 
 echo "✅ Logged in as: $(oc whoami)"
 
+# Get the project root directory
+PROJECT_ROOT=$(dirname $(dirname $(realpath $0)))
+
 # Check if SCC exists
 if ! oc get scc cpu-freq-monitor &> /dev/null; then
     echo "❌ SCC 'cpu-freq-monitor' does not exist. Creating it..."
-    oc apply -f ../manifests/scc-cpu-freq-monitor.yaml
+    oc apply -f $PROJECT_ROOT/manifests/scc-cpu-freq-monitor.yaml
     sleep 2
 fi
 
 # Check if service account exists
 if ! oc get sa cpu-freq-monitor -n mon-freq &> /dev/null; then
     echo "❌ Service account 'cpu-freq-monitor' does not exist. Creating it..."
-    oc apply -f ../deployments/serviceaccount.yaml
+    oc apply -f $PROJECT_ROOT/deployments/serviceaccount.yaml
     sleep 2
 fi
 

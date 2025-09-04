@@ -16,18 +16,21 @@ fi
 
 echo "✅ Logged in as: $(oc whoami)"
 
+# Get the project root directory
+PROJECT_ROOT=$(dirname $(dirname $(realpath $0)))
+
 # Create namespace if it doesn't exist
 echo "📦 Creating namespace..."
-oc apply -f ../deployments/namespace.yaml
+oc apply -f $PROJECT_ROOT/deployments/namespace.yaml
 sleep 2
 
 # Create service account
 echo "👤 Creating service account..."
-oc apply -f ../deployments/serviceaccount.yaml
+oc apply -f $PROJECT_ROOT/deployments/serviceaccount.yaml
 
 # Create the SCC
 echo "🔒 Creating Security Context Constraint..."
-oc apply -f ../manifests/scc-cpu-freq-monitor.yaml
+oc apply -f $PROJECT_ROOT/manifests/scc-cpu-freq-monitor.yaml
 
 # Wait a moment for SCC to be created
 sleep 2
