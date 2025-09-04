@@ -15,25 +15,16 @@ allowPrivilegedContainer: false
 allowedCapabilities: null
 defaultAddCapabilities: null
 fsGroup:
-  type: MustRunAs
-  ranges:
-  - min: 1000
-    max: 1000
+  type: RunAsAny
 readOnlyRootFilesystem: false
 requiredDropCapabilities:
 - ALL
 runAsUser:
-  type: MustRunAs
-  uid: 1000
+  type: MustRunAsRange
 seLinuxContext:
-  type: MustRunAs
-  seLinuxOptions:
-    level: "s0:c123,c456"
+  type: RunAsAny
 supplementalGroups:
-  type: MustRunAs
-  ranges:
-  - min: 1000
-    max: 1000
+  type: RunAsAny
 volumes:
 - hostPath
 - configMap

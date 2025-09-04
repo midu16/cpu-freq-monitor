@@ -278,6 +278,12 @@ detect-cluster:
 	@echo "Detecting cluster type..."
 	@./scripts/detect-cluster.sh
 
+# Check SCC configuration
+.PHONY: check-scc
+check-scc:
+	@echo "Checking SCC configuration..."
+	@./scripts/check-scc.sh
+
 # Help
 .PHONY: help
 help:
@@ -303,4 +309,5 @@ help:
 	@echo "  dev-setup     - Setup development environment"
 	@echo "  security-scan - Run security scan on image"
 	@echo "  detect-cluster - Detect cluster type and recommend deployment"
+	@echo "  check-scc     - Check SCC configuration and troubleshoot issues"
 	@echo "  help          - Show this help message"
