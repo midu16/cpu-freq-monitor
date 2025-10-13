@@ -197,9 +197,20 @@ deploy-openshift-full:
 	fi
 	@echo "✅ Running on OpenShift cluster"
 	@echo "Creating namespace..."
+	@echo "Checking if namespace is being deleted..."
+	@if oc get namespace mon-freq -o jsonpath='{.status.phase}' 2>/dev/null | grep -q "Terminating"; then \
+		echo "⚠️  Namespace is being deleted. Waiting for deletion to complete..."; \
+		oc delete namespace mon-freq --ignore-not-found=true; \
+		echo "Waiting for namespace deletion to complete..."; \
+		while oc get namespace mon-freq &>/dev/null; do \
+			echo "Still deleting..."; \
+			sleep 5; \
+		done; \
+		echo "Namespace deleted. Creating new namespace..."; \
+	fi
 	oc apply -f deployments/namespace.yaml
 	@echo "Waiting for namespace to be ready..."
-	sleep 2
+	sleep 5
 	@echo "Creating service account and RBAC..."
 	oc apply -f deployments/serviceaccount.yaml
 	@echo "Creating configmap..."
@@ -309,6 +320,32 @@ fix-scc:
 	@echo "Verifying SCC binding..."
 	@oc get scc cpu-freq-monitor -o jsonpath='{.users[*]}' | grep -q "system:serviceaccount:mon-freq:cpu-freq-monitor" && echo "✅ Binding verified" || echo "⚠️  Binding may not be working"
 
+# Clean deployment (handles namespace deletion issues)
+.PHONY: deploy-clean
+deploy-clean:
+	@echo "Clean deployment (handles namespace issues)..."
+	@echo "Checking authentication..."
+	@if ! oc whoami &> /dev/null; then \
+		echo "❌ Error: Not logged in to OpenShift. Please run 'oc login' first."; \
+		exit 1; \
+	fi
+	@echo "✅ Authenticated as: $$(oc whoami)"
+	@echo "Cleaning up existing namespace..."
+	oc delete namespace mon-freq --ignore-not-found=true
+	@echo "Waiting for namespace deletion to complete..."
+	@while oc get namespace mon-freq &>/dev/null; do \
+		echo "Still deleting..."; \
+		sleep 5; \
+	done
+	@echo "Namespace deleted. Starting fresh deployment..."
+	$(MAKE) deploy-openshift-full
+
+# Fix namespace issues
+.PHONY: fix-namespace
+fix-namespace:
+	@echo "Fixing namespace issues..."
+	@./scripts/fix-namespace.sh
+
 # Help
 .PHONY: help
 help:
@@ -329,6 +366,7 @@ help:
 	@echo "  deploy-openshift-full - Deploy to OpenShift (with SCC, routes, etc.)"
 	@echo "  deploy-openshift-strict - Deploy to OpenShift (with strict SCC)"
 	@echo "  deploy-restricted - Deploy restricted version (PodSecurity compliant)"
+	@echo "  deploy-clean - Clean deployment (handles namespace deletion issues)"
 	@echo "  undeploy      - Undeploy from OpenShift"
 	@echo "  logs          - Show deployment logs"
 	@echo "  dev-setup     - Setup development environment"
@@ -337,4 +375,5 @@ help:
 	@echo "  check-scc     - Check SCC configuration and troubleshoot issues"
 	@echo "  setup-scc     - Setup SCC and service account binding"
 	@echo "  fix-scc       - Quick fix for SCC binding issue"
+	@echo "  fix-namespace - Fix namespace deletion issues"
 	@echo "  help          - Show this help message"

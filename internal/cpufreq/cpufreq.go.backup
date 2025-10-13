@@ -1,0 +1,305 @@
+package cpufreq
+
+import (
+	"fmt"
+	"io/ioutil"
+	"os"
+	"strconv"
+	"strings"
+)
+
+// FrequencySource represents the source of frequency data
+type FrequencySource string
+
+const (
+	// ScalingCurFreq - Current frequency set by the governor
+	ScalingCurFreq FrequencySource = "scaling_cur_freq"
+	// CPUInfoCurFreq - Current frequency from CPU info (more accurate, when available)
+	CPUInfoCurFreq FrequencySource = "cpuinfo_cur_freq"
+	// CPUInfoAvgFreq - Average frequency over time
+	CPUInfoAvgFreq FrequencySource = "cpuinfo_avg_freq"
+	// PolicyScalingCurFreq - Policy-based scaling current frequency
+	PolicyScalingCurFreq FrequencySource = "policy_scaling_cur_freq"
+	// ProcCPUInfo - Frequency from /proc/cpuinfo (fallback)
+	ProcCPUInfo FrequencySource = "proc_cpuinfo"
+)
+
+// FrequencyInfo contains frequency data and its source
+type FrequencyInfo struct {
+	Frequency int
+	Source    FrequencySource
+	Path      string
+}
+
+// getNumCPUs determines the number of CPUs by checking /proc/cpuinfo
+func getNumCPUs() int {
+	data, err := ioutil.ReadFile("/proc/cpuinfo")
+	if err != nil {
+		return 0
+	}
+	
+	lines := strings.Split(string(data), "\n")
+	count := 0
+	
+	for _, line := range lines {
+		if strings.HasPrefix(line, "processor") {
+			count++
+		}
+	}
+	
+	return count
+}
+
+// readCPUFrequency reads the current frequency from the specified path
+func readCPUFrequency(path string) (int, error) {
+	data, err := ioutil.ReadFile(path)
+	if err != nil {
+		return 0, err
+	}
+	
+	// Remove newline and convert to int
+	freqStr := strings.TrimSpace(string(data))
+	freq, err := strconv.Atoi(freqStr)
+	if err != nil {
+		return 0, fmt.Errorf("invalid frequency value: %s", freqStr)
+	}
+	
+	return freq, nil
+}
+
+// readCPUFrequencyFromProc reads CPU frequency from /proc/cpuinfo (restricted mode)
+func readCPUFrequencyFromProc(cpuID int) (int, error) {
+	data, err := ioutil.ReadFile("/proc/cpuinfo")
+	if err != nil {
+		return 0, err
+	}
+	
+	lines := strings.Split(string(data), "\n")
+	currentCPU := -1
+	var freq int
+	
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		
+		if strings.HasPrefix(line, "processor") {
+			// Extract processor number
+			parts := strings.Split(line, ":")
+			if len(parts) == 2 {
+				if procNum, err := strconv.Atoi(strings.TrimSpace(parts[1])); err == nil {
+					currentCPU = procNum
+				}
+			}
+		} else if strings.HasPrefix(line, "cpu MHz") && currentCPU == cpuID {
+			// Extract frequency
+			parts := strings.Split(line, ":")
+			if len(parts) == 2 {
+				if freqFloat, err := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64); err == nil {
+					freq = int(freqFloat * 1000) // Convert MHz to kHz
+					break
+				}
+			}
+		}
+	}
+	
+	if freq == 0 {
+		return 0, fmt.Errorf("could not find frequency for CPU %d", cpuID)
+	}
+	
+	return freq, nil
+}
+
+// getCPUPolicy determines which policy a CPU belongs to
+func getCPUPolicy(cpuID int) (int, error) {
+	// Try to find the policy for this CPU
+	policyDirs, err := ioutil.ReadDir("/sys/devices/system/cpu/cpufreq/")
+	if err != nil {
+		return -1, err
+	}
+	
+	for _, dir := range policyDirs {
+		if !dir.IsDir() || !strings.HasPrefix(dir.Name(), "policy") {
+			continue
+		}
+		
+		affectedCPUsPath := fmt.Sprintf("/sys/devices/system/cpu/cpufreq/%s/affected_cpus", dir.Name())
+		data, err := ioutil.ReadFile(affectedCPUsPath)
+		if err != nil {
+			continue
+		}
+		
+		cpus := strings.Fields(strings.TrimSpace(string(data)))
+		for _, cpu := range cpus {
+			if cpuNum, err := strconv.Atoi(cpu); err == nil && cpuNum == cpuID {
+				// Extract policy number
+				policyNum, err := strconv.Atoi(strings.TrimPrefix(dir.Name(), "policy"))
+				if err == nil {
+					return policyNum, nil
+				}
+			}
+		}
+	}
+	
+	return -1, fmt.Errorf("could not find policy for CPU %d", cpuID)
+}
+
+// detectAvailableFrequencySources detects which frequency sources are available
+func detectAvailableFrequencySources(cpuID int) []FrequencySource {
+	var sources []FrequencySource
+	
+	// Check traditional scaling_cur_freq
+	scalingPath := fmt.Sprintf("/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", cpuID)
+	if _, err := os.Stat(scalingPath); err == nil {
+		sources = append(sources, ScalingCurFreq)
+	}
+	
+	// Check cpuinfo_cur_freq (most accurate when available)
+	cpuinfoCurPath := fmt.Sprintf("/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_cur_freq", cpuID)
+	if _, err := os.Stat(cpuinfoCurPath); err == nil {
+		sources = append(sources, CPUInfoCurFreq)
+	}
+	
+	// Check cpuinfo_avg_freq
+	cpuinfoAvgPath := fmt.Sprintf("/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_avg_freq", cpuID)
+	if _, err := os.Stat(cpuinfoAvgPath); err == nil {
+		sources = append(sources, CPUInfoAvgFreq)
+	}
+	
+	// Check policy-based scaling_cur_freq
+	policyNum, err := getCPUPolicy(cpuID)
+	if err == nil {
+		policyPath := fmt.Sprintf("/sys/devices/system/cpu/cpufreq/policy%d/scaling_cur_freq", policyNum)
+		if _, err := os.Stat(policyPath); err == nil {
+			sources = append(sources, PolicyScalingCurFreq)
+		}
+	}
+	
+	// Always add proc_cpuinfo as fallback
+	sources = append(sources, ProcCPUInfo)
+	
+	return sources
+}
+
+// getFrequencySourcePriority returns the priority order for frequency sources (lower number = higher priority)
+func getFrequencySourcePriority(source FrequencySource) int {
+	switch source {
+	case CPUInfoCurFreq:
+		return 1 // Highest priority - most accurate
+	case CPUInfoAvgFreq:
+		return 2 // Second priority - good average
+	case ScalingCurFreq:
+		return 3 // Third priority - current scaling frequency
+	case PolicyScalingCurFreq:
+		return 4 // Fourth priority - policy-based scaling
+	case ProcCPUInfo:
+		return 5 // Lowest priority - fallback
+	default:
+		return 999
+	}
+}
+
+// readCPUFrequencyWithSource reads CPU frequency using the best available source
+func readCPUFrequencyWithSource(cpuID int) (FrequencyInfo, error) {
+	sources := detectAvailableFrequencySources(cpuID)
+	
+	// Sort sources by priority
+	for i := 0; i < len(sources)-1; i++ {
+		for j := i + 1; j < len(sources); j++ {
+			if getFrequencySourcePriority(sources[i]) > getFrequencySourcePriority(sources[j]) {
+				sources[i], sources[j] = sources[j], sources[i]
+			}
+		}
+	}
+	
+	// Try each source in priority order
+	for _, source := range sources {
+		freq, path, err := readCPUFrequencyFromSource(cpuID, source)
+		if err == nil {
+			return FrequencyInfo{
+				Frequency: freq,
+				Source:    source,
+				Path:      path,
+			}, nil
+		}
+	}
+	
+	return FrequencyInfo{}, fmt.Errorf("could not read frequency for CPU %d from any source", cpuID)
+}
+
+// readCPUFrequencyFromSource reads frequency from a specific source
+func readCPUFrequencyFromSource(cpuID int, source FrequencySource) (int, string, error) {
+	switch source {
+	case ScalingCurFreq:
+		path := fmt.Sprintf("/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", cpuID)
+		freq, err := readCPUFrequency(path)
+		return freq, path, err
+		
+	case CPUInfoCurFreq:
+		path := fmt.Sprintf("/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_cur_freq", cpuID)
+		freq, err := readCPUFrequency(path)
+		return freq, path, err
+		
+	case CPUInfoAvgFreq:
+		path := fmt.Sprintf("/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_avg_freq", cpuID)
+		freq, err := readCPUFrequency(path)
+		return freq, path, err
+		
+	case PolicyScalingCurFreq:
+		policyNum, err := getCPUPolicy(cpuID)
+		if err != nil {
+			return 0, "", err
+		}
+		path := fmt.Sprintf("/sys/devices/system/cpu/cpufreq/policy%d/scaling_cur_freq", policyNum)
+		freq, err := readCPUFrequency(path)
+		return freq, path, err
+		
+	case ProcCPUInfo:
+		freq, err := readCPUFrequencyFromProc(cpuID)
+		return freq, "/proc/cpuinfo", err
+		
+	default:
+		return 0, "", fmt.Errorf("unknown frequency source: %s", source)
+	}
+}
+
+// GetNumCPUs returns the number of CPUs in the system
+func GetNumCPUs() int {
+	return getNumCPUs()
+}
+
+// ReadCPUFrequency reads the current frequency from the specified path
+func ReadCPUFrequency(path string) (int, error) {
+	return readCPUFrequency(path)
+}
+
+// ReadCPUFrequencyFromProc reads CPU frequency from /proc/cpuinfo (restricted mode)
+func ReadCPUFrequencyFromProc(cpuID int) (int, error) {
+	return readCPUFrequencyFromProc(cpuID)
+}
+
+// ReadCPUFrequencyWithSource reads CPU frequency using the best available source
+func ReadCPUFrequencyWithSource(cpuID int) (FrequencyInfo, error) {
+	return readCPUFrequencyWithSource(cpuID)
+}
+
+// DetectAvailableFrequencySources returns available frequency sources for a CPU
+func DetectAvailableFrequencySources(cpuID int) []FrequencySource {
+	return detectAvailableFrequencySources(cpuID)
+}
+
+// GetFrequencySourceDescription returns a human-readable description of a frequency source
+func GetFrequencySourceDescription(source FrequencySource) string {
+	switch source {
+	case CPUInfoCurFreq:
+		return "CPU Info Current Frequency (most accurate)"
+	case CPUInfoAvgFreq:
+		return "CPU Info Average Frequency"
+	case ScalingCurFreq:
+		return "Scaling Current Frequency"
+	case PolicyScalingCurFreq:
+		return "Policy Scaling Current Frequency"
+	case ProcCPUInfo:
+		return "Proc CPU Info (fallback)"
+	default:
+		return string(source)
+	}
+}

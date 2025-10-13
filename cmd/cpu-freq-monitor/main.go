@@ -11,14 +11,20 @@ import (
 )
 
 func main() {
-	fmt.Println("Real-time CPU Frequency Monitor")
-	fmt.Println("===============================")
+	fmt.Println("Real-time CPU Frequency Monitor - Enhanced Accuracy")
+	fmt.Println("===================================================")
 	fmt.Println("Press Ctrl+C to exit")
 	fmt.Println()
-	
+
+	// Get system information
+	systemInfo := cpufreq.GetSystemInfo()
+
 	// Check if running in restricted mode
 	restrictedMode := os.Getenv("RESTRICTED_MODE") == "true"
-	
+
+	// Check for enhanced accuracy mode
+	enhancedMode := os.Getenv("ENHANCED_ACCURACY") == "true"
+
 	// Auto-detect restricted mode if we can't access /sys/devices
 	if !restrictedMode {
 		// Try to access a sysfs file to determine if we're in restricted mode
@@ -27,18 +33,30 @@ func main() {
 			restrictedMode = true
 		}
 	}
-	
-	// Get the number of CPUs
-	numCPUs := cpufreq.GetNumCPUs()
-	if numCPUs == 0 {
-		fmt.Println("Error: Could not determine number of CPUs")
-		os.Exit(1)
+
+	// Check MSR availability
+	msrAvailable := cpufreq.IsMSRAvailable(0)
+
+	// Display initial system information
+	fmt.Printf("System: %s CPU (%s driver)\n", cpufreq.GetCPUVendorDescription(systemInfo.Vendor), systemInfo.Driver)
+	if restrictedMode {
+		fmt.Println("Running in restricted mode (using /proc/cpuinfo)")
 	}
-	
+	if msrAvailable {
+		fmt.Println("MSR available - using enhanced accuracy (hardware registers)")
+	} else {
+		fmt.Println("MSR not available - using sysfs with multi-sampling")
+		fmt.Println("For best accuracy, run: sudo modprobe msr")
+	}
+	if enhancedMode {
+		fmt.Println("Enhanced accuracy mode enabled (multi-sample averaging)")
+	}
+	fmt.Println()
+
 	// Set up signal handling for graceful exit
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-	
+
 	// Start monitoring in a goroutine
 	done := make(chan bool)
 	go func() {
@@ -47,12 +65,12 @@ func main() {
 			case <-done:
 				return
 			default:
-				displayCPUFrequencies(numCPUs, restrictedMode)
+				displayCPUFrequencies(systemInfo, restrictedMode, enhancedMode)
 				time.Sleep(1 * time.Second)
 			}
 		}
 	}()
-	
+
 	// Wait for interrupt signal
 	<-sigChan
 	done <- true
@@ -60,36 +78,59 @@ func main() {
 }
 
 // displayCPUFrequencies displays the current frequency of all CPUs
-func displayCPUFrequencies(numCPUs int, restrictedMode bool) {
+func displayCPUFrequencies(systemInfo cpufreq.SystemInfo, restrictedMode bool, enhancedMode bool) {
 	// Clear screen and move cursor to top
 	fmt.Print("\033[2J\033[H")
 	fmt.Printf("Real-time CPU Frequency Monitor - %s\n", time.Now().Format("15:04:05"))
+	fmt.Printf("System: %s CPU (%s driver)\n", cpufreq.GetCPUVendorDescription(systemInfo.Vendor), systemInfo.Driver)
 	if restrictedMode {
 		fmt.Println("Running in restricted mode (using /proc/cpuinfo)")
 	}
-	fmt.Println("===============================")
-	
-	for i := 0; i < numCPUs; i++ {
-		var freq int
+	fmt.Println("===================================================")
+
+	// Track frequency sources used for display
+	sourceCounts := make(map[cpufreq.FrequencySource]int)
+	normalizedCount := 0
+	totalConfidence := 0.0
+	totalSamples := 0
+
+	for i := 0; i < systemInfo.NumCPUs; i++ {
+		var freqInfo cpufreq.FrequencyInfo
 		var err error
-		
+
 		if restrictedMode {
 			// Use /proc/cpuinfo in restricted mode
-			freq, err = cpufreq.ReadCPUFrequencyFromProc(i)
+			freq, err := cpufreq.ReadCPUFrequencyFromProc(i)
+			if err != nil {
+				fmt.Printf("CPU %2d: Error reading frequency: %v\n", i, err)
+				continue
+			}
+			freqInfo = cpufreq.FrequencyInfo{
+				Frequency:  freq,
+				Source:     cpufreq.ProcCPUInfo,
+				Path:       "/proc/cpuinfo",
+				Vendor:     systemInfo.Vendor,
+				Normalized: false,
+			}
+		} else if enhancedMode {
+			// Use enhanced accuracy mode with more samples
+			freqInfo, err = cpufreq.ReadCPUFrequencyWithEnhancedAccuracy(i, 5)
+			if err != nil {
+				fmt.Printf("CPU %2d: Error reading frequency: %v\n", i, err)
+				continue
+			}
 		} else {
-			// Use /sys/devices in privileged mode
-			freqPath := fmt.Sprintf("/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", i)
-			freq, err = cpufreq.ReadCPUFrequency(freqPath)
+			// Use the best available source with vendor-specific optimization
+			freqInfo, err = cpufreq.ReadCPUFrequencyWithSource(i)
+			if err != nil {
+				fmt.Printf("CPU %2d: Error reading frequency: %v\n", i, err)
+				continue
+			}
 		}
-		
-		if err != nil {
-			fmt.Printf("CPU %2d: Error reading frequency: %v\n", i, err)
-			continue
-		}
-		
+
 		// Convert from kHz to MHz
-		freqMHz := float64(freq) / 1000.0
-		
+		freqMHz := float64(freqInfo.Frequency) / 1000.0
+
 		// Color coding based on frequency
 		var color string
 		if freqMHz > 3000 {
@@ -100,7 +141,91 @@ func displayCPUFrequencies(numCPUs int, restrictedMode bool) {
 			color = "\033[32m" // Green for low frequency
 		}
 		reset := "\033[0m"
-		
-		fmt.Printf("CPU %2d: %s%7.2f MHz%s\n", i, color, freqMHz, reset)
+
+		// Display frequency with enhanced source indicator
+		sourceIndicator := getSourceIndicator(freqInfo.Source)
+		normalizedIndicator := ""
+		if freqInfo.Normalized {
+			normalizedIndicator = "*"
+			normalizedCount++
+		}
+
+		// Add confidence indicator for enhanced mode
+		confidenceIndicator := ""
+		if freqInfo.Confidence > 0 {
+			totalConfidence += freqInfo.Confidence
+			if freqInfo.Confidence >= 0.95 {
+				confidenceIndicator = "★" // High confidence
+			} else if freqInfo.Confidence >= 0.85 {
+				confidenceIndicator = "◆" // Medium-high confidence
+			}
+		}
+
+		// Add sample count for multi-sample readings
+		sampleIndicator := ""
+		if freqInfo.Samples > 1 {
+			sampleIndicator = fmt.Sprintf(" (n=%d)", freqInfo.Samples)
+			totalSamples += freqInfo.Samples
+		}
+
+		fmt.Printf("CPU %2d: %s%7.2f MHz%s %s%s%s%s\n", i, color, freqMHz, reset, sourceIndicator, normalizedIndicator, confidenceIndicator, sampleIndicator)
+
+		// Count sources for summary
+		sourceCounts[freqInfo.Source]++
+	}
+
+	// Display enhanced frequency source summary
+	fmt.Println("\nFrequency Sources:")
+	for source, count := range sourceCounts {
+		desc := cpufreq.GetFrequencySourceDescription(source)
+		fmt.Printf("  %s: %d CPU(s)\n", desc, count)
+	}
+
+	// Display normalization information
+	if normalizedCount > 0 {
+		fmt.Printf("\nNormalized frequencies: %d CPU(s) [* indicates normalized]\n", normalizedCount)
+		fmt.Printf("Vendor-specific optimization: %s\n", cpufreq.GetCPUVendorDescription(systemInfo.Vendor))
+	}
+
+	// Display accuracy information
+	if totalConfidence > 0 {
+		avgConfidence := totalConfidence / float64(systemInfo.NumCPUs)
+		fmt.Printf("\nAccuracy: %.1f%% confidence", avgConfidence*100)
+		if totalSamples > 0 {
+			fmt.Printf(", %d total samples", totalSamples)
+		}
+		fmt.Println()
+		fmt.Println("Confidence indicators: ★ = very high (≥95%), ◆ = high (≥85%)")
+	}
+
+	// Display turbo/boost status
+	if systemInfo.NumCPUs > 0 && cpufreq.IsTurboEnabled(0) {
+		fmt.Println("\nTurbo Boost / Core Performance Boost: ENABLED")
+	}
+}
+
+// getSourceIndicator returns a short indicator for the frequency source
+func getSourceIndicator(source cpufreq.FrequencySource) string {
+	switch source {
+	case cpufreq.MSRFreq:
+		return "[MSR]" // Hardware MSR
+	case cpufreq.AperfMperfFreq:
+		return "[A/M]" // APERF/MPERF
+	case cpufreq.TSCFreq:
+		return "[TSC]" // Time Stamp Counter
+	case cpufreq.MultiSampleAvg:
+		return "[MULTI]" // Multi-sample average
+	case cpufreq.CPUInfoCurFreq:
+		return "[CUR]" // Current
+	case cpufreq.CPUInfoAvgFreq:
+		return "[AVG]" // Average
+	case cpufreq.ScalingCurFreq:
+		return "[SCL]" // Scaling
+	case cpufreq.PolicyScalingCurFreq:
+		return "[POL]" // Policy
+	case cpufreq.ProcCPUInfo:
+		return "[PROC]" // Proc fallback
+	default:
+		return "[?]"
 	}
 }
